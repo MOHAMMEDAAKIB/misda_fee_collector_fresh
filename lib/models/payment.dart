@@ -30,6 +30,9 @@ class Payment {
 String monthKey(DateTime d) =>
     '${d.year}-${d.month.toString().padLeft(2, '0')}';
 
+String dayKey(DateTime d) =>
+    '${monthKey(d)}-${d.day.toString().padLeft(2, '0')}';
+
 const _names = [
   'January',
   'February',

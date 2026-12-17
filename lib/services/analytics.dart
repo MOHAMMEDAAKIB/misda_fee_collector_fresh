@@ -1,134 +1,236 @@
-// lib/services/analytics.dart
 import '../models/fees.dart';
 import '../models/payment.dart';
 import '../models/student.dart';
+import '../providers/settings_provider.dart';
 
 enum FeeStatus { paid, partial, unpaid, noFee }
 
-class ClassStat {
-  ClassStat(this.name);
-  final String name;
-  int students = 0, paid = 0, partial = 0;
-  num collected = 0, expected = 0, outstanding = 0;
-  int get unpaid => students - paid - partial;
+String money(num value) => value.round().toString().replaceAllMapped(
+  RegExp(r'\B(?=(\d{3})+(?!\d))'),
+  (_) => ',',
+);
+
+class DueRow {
+  DueRow(this.student, this.period, this.fee, this.received);
+  final Student student;
+  final String period;
+  final num fee, received;
+
+  num get balance => fee - received;
+
+  FeeStatus get status {
+    if (fee <= 0) return FeeStatus.noFee;
+    if (received >= fee) return FeeStatus.paid;
+    return received > 0 ? FeeStatus.partial : FeeStatus.unpaid;
+  }
 }
 
-String money(num n) => n
-    .round()
-    .toString()
-    .replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',');
+class DueSummary {
+  int billed = 0, paid = 0, partial = 0, unpaid = 0;
+  num expected = 0, outstanding = 0;
+}
 
 class Analytics {
-  Analytics(this.students, this.payments, this.fees)
-      : _byReg = {for (final s in students) s.regNo: s} {
-    for (final p in payments) {
-      final k = '${p.regNo}|${p.month}';
-      _received[k] = (_received[k] ?? 0) + p.amount;
+  Analytics(this.students, this.ledger, this.settings) {
+    for (final entry in ledger.entries) {
+      for (final payment in entry.value) {
+        final key = '${entry.key.name}|${payment.regNo}|${payment.month}';
+        _received[key] = (_received[key] ?? 0) + payment.amount;
+      }
+    }
+    for (final student in students) {
+      _byReg[student.regNo] = student;
     }
   }
 
   final List<Student> students;
-  final List<Payment> payments;
-  final FeeBook fees;
-  final Map<String, Student> _byReg;
+  final Map<ClassType, List<Payment>> ledger;
+  final SettingsProvider settings;
   final Map<String, num> _received = {};
+  final Map<String, Student> _byReg = {};
 
-  static String todayKey() =>
-      DateTime.now().toIso8601String().substring(0, 10);
+  static String todayKey() => DateTime.now().toIso8601String().substring(0, 10);
 
-  num _sum(Iterable<Payment> ps) => ps.fold<num>(0, (s, p) => s + p.amount);
+  String classOfReg(String regNo) => _byReg[regNo]?.className ?? '(unknown)';
 
-  // ---- cash collected (real money, includes inactive students) ----
-  Iterable<Payment> get _today => payments.where((p) => p.paidDate == todayKey());
+  int activeCount(String className) =>
+      students.where((s) => s.isActive && s.className == className).length;
+
+  List<Payment> get allPayments => [
+    for (final payments in ledger.values) ...payments,
+  ];
+
+  num _sum(Iterable<Payment> payments) =>
+      payments.fold<num>(0, (total, payment) => total + payment.amount);
+
+  Iterable<Payment> get _today =>
+      allPayments.where((payment) => payment.paidDate == todayKey());
   num get todayTotal => _sum(_today);
   int get todayCount => _today.length;
 
-  Iterable<Payment> _inMonth(String m) => payments.where((p) => p.month == m);
-  num monthTotal(String m) => _sum(_inMonth(m));
-  int monthCount(String m) => _inMonth(m).length;
+  Iterable<Payment> _paidIn(String month) =>
+      allPayments.where((payment) => payment.paidDate.startsWith(month));
+  num cashInMonth(String month) => _sum(_paidIn(month));
+  int cashCountInMonth(String month) => _paidIn(month).length;
 
-  // ---- who owes what ----
-  bool _registeredBy(Student s, String m) {
-    final reg = RegExp(r'^\d{4}-\d{2}').stringMatch(s.registeredDate);
-    return reg == null || reg.compareTo(m) <= 0;
-  }
+  num cashByClassInMonth(String className, String month) => _sum(
+    _paidIn(month).where((payment) => classOfReg(payment.regNo) == className),
+  );
 
-  List<Student> eligible(String m) =>
-      students.where((s) => s.isActive && _registeredBy(s, m)).toList();
-
-  num feeOf(Student s, String m) => fees.feeFor(s.className, m);
-  num receivedBy(Student s, String m) => _received['${s.regNo}|$m'] ?? 0;
-  num balanceOf(Student s, String m) => feeOf(s, m) - receivedBy(s, m);
-
-  FeeStatus statusOf(Student s, String m) {
-    final fee = feeOf(s, m);
-    if (fee <= 0) return FeeStatus.noFee;
-    final got = receivedBy(s, m);
-    if (got >= fee) return FeeStatus.paid;
-    return got > 0 ? FeeStatus.partial : FeeStatus.unpaid;
-  }
-
-  int countOf(String m, FeeStatus st) =>
-      eligible(m).where((s) => statusOf(s, m) == st).length;
-
-  /// Students that have a fee set (the ones counted in paid/unpaid).
-  int billed(String m) =>
-      eligible(m).where((s) => statusOf(s, m) != FeeStatus.noFee).length;
-
-  num expected(String m) =>
-      eligible(m).fold<num>(0, (a, s) => a + feeOf(s, m));
-
-  num outstanding(String m) => eligible(m).fold<num>(0, (a, s) {
-        final b = balanceOf(s, m);
-        return feeOf(s, m) > 0 && b > 0 ? a + b : a;
-      });
-
-  List<Student> pending(String m) => eligible(m).where((s) {
-        final st = statusOf(s, m);
-        return st == FeeStatus.unpaid || st == FeeStatus.partial;
-      }).toList()
-        ..sort((a, b) => a.regNo.compareTo(b.regNo));
-
-  Set<String> noFeeClasses(String m) => {
-        for (final s in eligible(m))
-          if (statusOf(s, m) == FeeStatus.noFee)
-            s.className.isEmpty ? '(no class)' : s.className,
-      };
-
-  // ---- charts and class table ----
-  List<MapEntry<String, num>> lastMonths(int n) {
+  List<MapEntry<String, num>> cashLastMonths(int count) {
     final now = DateTime.now();
     return [
-      for (var i = n - 1; i >= 0; i--)
+      for (var i = count - 1; i >= 0; i--)
         () {
           final key = monthKey(DateTime(now.year, now.month - i));
-          return MapEntry<String, num>(key, monthTotal(key));
+          return MapEntry<String, num>(key, cashInMonth(key));
         }(),
     ];
   }
 
-  List<ClassStat> byClass(String m) {
-    final map = <String, ClassStat>{};
-    ClassStat stat(String raw) {
-      final key = raw.trim().isEmpty ? '(no class)' : raw.trim();
-      return map.putIfAbsent(key, () => ClassStat(key));
-    }
+  num _got(ClassType type, String regNo, String period) =>
+      _received['${type.name}|$regNo|$period'] ?? 0;
 
-    for (final s in eligible(m)) {
-      final st = statusOf(s, m);
-      if (st == FeeStatus.noFee) continue;
-      final c = stat(s.className);
-      c.students++;
-      c.expected += feeOf(s, m);
-      if (st == FeeStatus.paid) c.paid++;
-      if (st == FeeStatus.partial) c.partial++;
-      final b = balanceOf(s, m);
-      if (b > 0) c.outstanding += b;
+  bool _registeredBy(Student student, String month) {
+    final registered = RegExp(
+      r'^\d{4}-\d{2}',
+    ).stringMatch(student.registeredDate);
+    return registered == null || registered.compareTo(month) <= 0;
+  }
+
+  DueRow? dueFor(Student student, ClassType type, String period) {
+    if (type == ClassType.monthly) {
+      if (!_registeredBy(student, period)) return null;
+      return DueRow(
+        student,
+        period,
+        settings.feeBook.feeFor(student.className, period),
+        _got(type, student.regNo, period),
+      );
     }
-    for (final p in _inMonth(m)) {
-      stat(_byReg[p.regNo]?.className ?? '(unknown)').collected += p.amount;
+    if (type == ClassType.term) {
+      final season = settings.seasonById(period);
+      if (season == null || season.className != student.className) return null;
+      if (!_registeredBy(student, season.endMonth)) return null;
+      return DueRow(
+        student,
+        period,
+        season.fee,
+        _got(type, student.regNo, period),
+      );
     }
-    return map.values.toList()
-      ..sort((a, b) => b.collected.compareTo(a.collected));
+    return null;
+  }
+
+  List<DueRow> rowsFor(ClassInfo classInfo, String period) {
+    final rows = <DueRow>[];
+    for (final student in students) {
+      if (!student.isActive || student.className != classInfo.name) continue;
+      final row = dueFor(student, classInfo.type, period);
+      if (row != null) rows.add(row);
+    }
+    return rows..sort((a, b) => a.student.regNo.compareTo(b.student.regNo));
+  }
+
+  String? currentPeriod(ClassInfo classInfo, DateTime now) {
+    final month = monthKey(now);
+    if (classInfo.type == ClassType.monthly) return month;
+    if (classInfo.type == ClassType.term) {
+      return settings.seasonAt(classInfo.name, month)?.id;
+    }
+    return null;
+  }
+
+  List<DueRow> currentDues(DateTime now) {
+    final rows = <DueRow>[];
+    for (final classInfo in settings.classes) {
+      final period = currentPeriod(classInfo, now);
+      if (period != null) rows.addAll(rowsFor(classInfo, period));
+    }
+    return rows;
+  }
+
+  DueSummary summarize(Iterable<DueRow> rows) {
+    final summary = DueSummary();
+    for (final row in rows) {
+      final status = row.status;
+      if (status == FeeStatus.noFee) continue;
+      summary.billed++;
+      summary.expected += row.fee;
+      if (status == FeeStatus.paid) {
+        summary.paid++;
+      } else if (status == FeeStatus.partial) {
+        summary.partial++;
+      } else {
+        summary.unpaid++;
+      }
+      if (row.balance > 0) summary.outstanding += row.balance;
+    }
+    return summary;
+  }
+
+  List<String> setupWarnings(DateTime now) {
+    final month = monthKey(now);
+    final warnings = <String>[];
+    for (final classInfo in settings.activeClasses) {
+      if (activeCount(classInfo.name) == 0) continue;
+      if (classInfo.type == ClassType.term) {
+        if (settings.seasonAt(classInfo.name, month) == null) {
+          warnings.add('${classInfo.name}: no season for this month');
+        }
+      } else if (settings.feeBook.feeFor(classInfo.name, month) <= 0) {
+        warnings.add(
+          classInfo.type == ClassType.daily
+              ? '${classInfo.name}: daily rate not set'
+              : '${classInfo.name}: monthly fee not set',
+        );
+      }
+    }
+    return warnings;
+  }
+
+  num collected(ClassInfo classInfo, String period) => _sum(
+    (ledger[classInfo.type] ?? const <Payment>[]).where(
+      (payment) =>
+          classOfReg(payment.regNo) == classInfo.name &&
+          (classInfo.type == ClassType.daily
+              ? payment.month.startsWith(period)
+              : payment.month == period),
+    ),
+  );
+
+  Map<String, List<Payment>> dailyByDay(String className, String month) {
+    final byDay = <String, List<Payment>>{};
+    for (final payment in ledger[ClassType.daily] ?? const <Payment>[]) {
+      if (payment.month.startsWith(month) &&
+          classOfReg(payment.regNo) == className) {
+        byDay.putIfAbsent(payment.month, () => []).add(payment);
+      }
+    }
+    return byDay;
+  }
+
+  List<MapEntry<String, num>> series(ClassInfo classInfo, int count) {
+    if (classInfo.type == ClassType.term) {
+      final seasons = settings.seasonsFor(classInfo.name);
+      final lastSeasons = seasons.length > count
+          ? seasons.sublist(seasons.length - count)
+          : seasons;
+      return [
+        for (final season in lastSeasons)
+          MapEntry<String, num>(
+            season.startMonth,
+            collected(classInfo, season.id),
+          ),
+      ];
+    }
+    final now = DateTime.now();
+    return [
+      for (var i = count - 1; i >= 0; i--)
+        () {
+          final key = monthKey(DateTime(now.year, now.month - i));
+          return MapEntry<String, num>(key, collected(classInfo, key));
+        }(),
+    ];
   }
 }

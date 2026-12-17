@@ -1,5 +1,5 @@
-// lib/providers/payment_provider.dart
 import 'package:flutter/foundation.dart';
+import '../models/fees.dart';
 import '../models/payment.dart';
 import '../models/student.dart';
 import '../services/auth_service.dart';
@@ -12,64 +12,89 @@ class OverpaymentException implements Exception {
   final num balance;
 }
 
+const _tabs = {
+  ClassType.monthly: 'Payments',
+  ClassType.daily: 'DailyPayments',
+  ClassType.term: 'TermPayments',
+};
+
 class PaymentProvider extends ChangeNotifier {
   PaymentProvider(this._sheets, this._auth);
   final SheetsService _sheets;
   final AuthService _auth;
 
-  List<Payment> payments = [];
+  final Map<ClassType, List<Payment>> ledger = {
+    for (final type in ClassType.values) type: <Payment>[],
+  };
   bool loading = false;
   String? error;
 
-  Future<List<Payment>> _fetchPayments() async {
-    final rows = await _sheets.read('Payments!A2:F');
-    return rows.where((r) => r.isNotEmpty).map(Payment.fromRow).toList();
-  }
+  List<Payment> _parse(List<List<Object?>> rows) =>
+      rows.where((row) => row.isNotEmpty).map(Payment.fromRow).toList();
 
   Future<void> load() async {
     loading = true;
     error = null;
     notifyListeners();
     try {
-      payments = await _fetchPayments();
+      final data = await _sheets.readMany([
+        for (final type in ClassType.values) '${_tabs[type]}!A2:F',
+      ]);
+      for (var i = 0; i < ClassType.values.length; i++) {
+        ledger[ClassType.values[i]] = _parse(data[i]);
+      }
     } catch (e) {
       error = 'Could not load payments: $e';
+    } finally {
+      loading = false;
+      notifyListeners();
     }
-    loading = false;
-    notifyListeners();
   }
 
-  num paidFor(String regNo, String month) => payments
-      .where((p) => p.regNo == regNo && p.month == month)
-      .fold<num>(0, (s, p) => s + p.amount);
+  num paidFor(ClassType type, String regNo, String period) => paymentsFor(
+    type,
+    regNo,
+    period,
+  ).fold<num>(0, (total, payment) => total + payment.amount);
 
-  List<Payment> paymentsFor(String regNo, String month) =>
-      payments.where((p) => p.regNo == regNo && p.month == month).toList();
+  List<Payment> paymentsFor(ClassType type, String regNo, String period) =>
+      ledger[type]!
+          .where((payment) => payment.regNo == regNo && payment.month == period)
+          .toList();
 
-  Future<Payment> addPayment(Student s, String month, num amount, num fee) async {
+  Future<Payment> addPayment(
+    ClassType type,
+    Student student,
+    String period,
+    num amount,
+    num fee,
+  ) async {
     if (fee <= 0) {
       throw Exception(
-          'Fee is not set for ${s.className} ($month). Set it in Settings.');
+        'The fee is not set for ${student.className}. Check Settings.',
+      );
     }
     if (amount <= 0) throw Exception('Enter an amount above 0.');
 
-    payments = await _fetchPayments(); // fresh read right before writing
-    final balance = fee - paidFor(s.regNo, month);
+    ledger[type] = _parse(await _sheets.read('${_tabs[type]}!A2:F'));
+    final balance = fee - paidFor(type, student.regNo, period);
     if (balance <= 0) {
       notifyListeners();
       throw AlreadyPaidException();
     }
     if (amount > balance) throw OverpaymentException(balance);
 
-    final p = Payment(
+    final payment = Payment(
       id: 'P${DateTime.now().millisecondsSinceEpoch}',
-      regNo: s.regNo, month: month, amount: amount,
+      regNo: student.regNo,
+      month: period,
+      amount: amount,
       paidDate: DateTime.now().toIso8601String().substring(0, 10),
       collectedBy: _auth.user?.email ?? '',
     );
-    await _sheets.append('Payments!A:F', p.toRow(), raw: true);
-    payments = [...payments, p];
+    await _sheets.append('${_tabs[type]}!A:F', payment.toRow(), raw: true);
+    ledger[type] = [...ledger[type]!, payment];
     notifyListeners();
-    return p;
+    return payment;
   }
 }

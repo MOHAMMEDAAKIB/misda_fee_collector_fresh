@@ -12,11 +12,29 @@ class SheetsService {
       sheets.SheetsApi(await auth.client());
 
   Future<List<List<Object?>>> read(String range) async {
-    final res = await (await _api()).spreadsheets.values.get(spreadsheetId, range);
+    final res = await (await _api()).spreadsheets.values.get(
+      spreadsheetId,
+      range,
+    );
     return res.values ?? [];
   }
 
-  Future<void> append(String range, List<Object?> row, {bool raw = false}) async {
+  Future<List<List<List<Object?>>>> readMany(List<String> ranges) async {
+    final res = await (await _api()).spreadsheets.values.batchGet(
+      spreadsheetId,
+      ranges: ranges,
+    );
+    return [
+      for (final valueRange in res.valueRanges ?? <sheets.ValueRange>[])
+        valueRange.values ?? [],
+    ];
+  }
+
+  Future<void> append(
+    String range,
+    List<Object?> row, {
+    bool raw = false,
+  }) async {
     await (await _api()).spreadsheets.values.append(
       sheets.ValueRange(values: [row]),
       spreadsheetId,
@@ -41,7 +59,12 @@ class SheetsService {
       valueInputOption: 'RAW',
       data: [
         for (final e in cells.entries)
-          sheets.ValueRange(range: e.key, values: [[e.value]]),
+          sheets.ValueRange(
+            range: e.key,
+            values: [
+              [e.value],
+            ],
+          ),
       ],
     );
     await (await _api()).spreadsheets.values.batchUpdate(req, spreadsheetId);

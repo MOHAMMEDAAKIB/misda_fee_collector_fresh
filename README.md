@@ -1,16 +1,34 @@
-# misda_fee_collector_fresh
+# MISDA Fee Collector
 
-A new Flutter project.
+Flutter app for registering students and recording class-fee payments in Google
+Sheets.
 
-## Getting Started
+## Google Sheets setup
 
-This project is a starting point for a Flutter application.
+Create these tabs before launching the app. The app batch-reads all configured
+tabs, so a missing or misspelled tab prevents refreshes from loading.
 
-A few resources to get you started if this is your first Flutter project:
+| Tab | Header columns |
+|---|---|
+| `Classes` | `class_name`, `code`, `status`, `type`, `term_months` |
+| `Fees` | `class_name`, `from_month`, `fee` |
+| `Payments` | `payment_id`, `reg_no`, `month`, `amount`, `paid_date`, `collected_by` |
+| `DailyPayments` | `payment_id`, `reg_no`, `day`, `amount`, `paid_date`, `collected_by` |
+| `TermPayments` | `payment_id`, `reg_no`, `season_id`, `amount`, `paid_date`, `collected_by` |
+| `Seasons` | `season_id`, `class_name`, `label`, `start_month`, `months`, `fee` |
+| `Students` | `reg_no`, `name`, `phone`, `class_name`, `registered_date`, `status` |
 
-- [Lab: Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Cookbook: Useful Flutter samples](https://docs.flutter.dev/cookbook)
+Set `Classes` columns A-E to the listed order; blank values in the `type`
+column are treated as `monthly`. Valid class types are `monthly`, `daily`, and
+`term`. Term lengths are 4 or 6 months. Monthly fees and daily rates are
+effective from their `from_month` onward. A season covers its start month and
+the following `months - 1` months.
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+Format `Seasons` columns A and D, `DailyPayments` columns C and E, and
+`TermPayments` column E as **Plain text** so Google Sheets preserves period
+keys exactly. Store months as `YYYY-MM` and days as `YYYY-MM-DD`.
+
+## Run and validate
+
+Run `flutter pub get`, then `flutter run`. Use `flutter analyze` and
+`flutter test` for local checks.

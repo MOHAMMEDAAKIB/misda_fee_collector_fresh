@@ -1,6 +1,6 @@
-// lib/screens/student_detail_screen.dart
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../models/fees.dart';
 import '../models/payment.dart';
 import '../models/student.dart';
 import '../providers/payment_provider.dart';
@@ -19,229 +19,414 @@ class StudentDetailScreen extends StatefulWidget {
 
 class _State extends State<StudentDetailScreen> {
   DateTime _month = DateTime(DateTime.now().year, DateTime.now().month);
+  DateTime _day = DateTime.now();
+  int? _seasonIdx;
   bool _busy = false;
 
-  String get _key => monthKey(_month);
-  bool get _isCurrent => _key == monthKey(DateTime.now());
-  void _shift(int d) =>
-      setState(() => _month = DateTime(_month.year, _month.month + d));
+  void _snack(String message) => ScaffoldMessenger.of(
+    context,
+  ).showSnackBar(SnackBar(content: Text(message)));
 
-  void _snack(String m) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
+  String _clean(Object error) =>
+      error.toString().replaceFirst('Exception: ', '');
 
   Future<num?> _askAmount(num balance) {
-    final c = TextEditingController(text: balance.toString());
+    final controller = TextEditingController(text: balance.toString());
     return showDialog<num>(
       context: context,
-      builder: (ctx) => StatefulBuilder(builder: (ctx, setS) {
-        final text = c.text.trim();
-        final v = num.tryParse(text);
-        String? err;
-        if (text.isNotEmpty) {
-          if (v == null || v <= 0) {
-            err = 'Enter a valid amount';
-          } else if (v > balance) {
-            err = 'More than the balance (Rs. ${money(balance)})';
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) {
+          final text = controller.text.trim();
+          final value = num.tryParse(text);
+          String? error;
+          if (text.isNotEmpty) {
+            if (value == null || value <= 0) {
+              error = 'Enter a valid amount';
+            } else if (value > balance) {
+              error = 'More than the balance (Rs. ${money(balance)})';
+            }
           }
-        }
-        final ok = v != null && v > 0 && v <= balance;
-        return AlertDialog(
-          title: const Text('Amount received'),
-          content: Column(mainAxisSize: MainAxisSize.min, children: [
-            TextField(
-              controller: c,
-              autofocus: true,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration:
-                  InputDecoration(prefixText: 'Rs. ', errorText: err),
-              onChanged: (_) => setS(() {}),
+          final valid = value != null && value > 0 && value <= balance;
+          return AlertDialog(
+            title: const Text('Amount received'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: controller,
+                  autofocus: true,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: InputDecoration(
+                    prefixText: 'Rs. ',
+                    errorText: error,
+                  ),
+                  onChanged: (_) => setS(() {}),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  valid
+                      ? 'Balance after: Rs. ${money(balance - value)}'
+                      : 'Balance now: Rs. ${money(balance)}',
+                ),
+              ],
             ),
-            const SizedBox(height: 8),
-            Text(ok
-                ? 'Balance after: Rs. ${money(balance - v)}'
-                : 'Balance now: Rs. ${money(balance)}'),
-          ]),
-          actions: [
-            TextButton(
+            actions: [
+              TextButton(
                 onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel')),
-            FilledButton(
-                onPressed: ok ? () => Navigator.pop(ctx, v) : null,
-                child: const Text('Save')),
-          ],
-        );
-      }),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: valid ? () => Navigator.pop(ctx, value) : null,
+                child: const Text('Save'),
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 
-  Future<void> _addPayment(Student s, num fee, num balance) async {
+  Future<void> _addPayment(
+    Student student,
+    ClassType type,
+    String period,
+    num fee,
+    num balance,
+  ) async {
     final amount = await _askAmount(balance);
     if (amount == null || !mounted) return;
 
-    final pp = context.read<PaymentProvider>();
+    final payments = context.read<PaymentProvider>();
     setState(() => _busy = true);
     try {
-      await pp.addPayment(s, _key, amount, fee);
+      await payments.addPayment(type, student, period, amount, fee);
       if (mounted) _snack('Payment saved');
     } on AlreadyPaidException {
-      if (mounted) _snack('Already fully paid for this month.');
-    } on OverpaymentException catch (e) {
+      if (mounted) _snack('Already fully paid for this period.');
+    } on OverpaymentException catch (error) {
       if (mounted) {
-        _snack('The balance is only Rs. ${money(e.balance)}. Try again.');
+        _snack('The balance is only Rs. ${money(error.balance)}. Try again.');
       }
-    } catch (e) {
-      if (mounted) {
-        _snack(e.toString().replaceFirst('Exception: ', ''));
-      }
+    } catch (error) {
+      if (mounted) _snack(_clean(error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _sendReceipt(Student s, num fee, num paid, Payment last) async {
+  Future<void> _sendReceipt(
+    Student student,
+    String periodName,
+    String periodLabel,
+    num fee,
+    num paid,
+    Payment last,
+  ) async {
     try {
-      final ok = await WhatsAppService.openText(s.phone,
-          WhatsAppService.receipt(s, last, fee: fee, totalPaid: paid));
-      if (!ok && mounted) _snack('WhatsApp could not be opened.');
+      final opened = await WhatsAppService.openText(
+        student.phone,
+        WhatsAppService.receipt(
+          student,
+          last,
+          periodName: periodName,
+          periodLabel: periodLabel,
+          fee: fee,
+          totalPaid: paid,
+        ),
+      );
+      if (!opened && mounted) _snack('WhatsApp could not be opened.');
     } catch (_) {
       if (mounted) _snack('WhatsApp could not be opened.');
     }
   }
 
-  Future<void> _setStatus(Student s, String status) async {
+  Future<void> _setStatus(Student student, String status) async {
     try {
-      await context.read<StudentProvider>().setStatus([s.regNo], status);
-    } catch (e) {
-      if (mounted) _snack(e.toString().replaceFirst('Exception: ', ''));
+      await context.read<StudentProvider>().setStatus([student.regNo], status);
+    } catch (error) {
+      if (mounted) _snack(_clean(error));
     }
   }
 
-  Widget _row(String a, num v, {bool bold = false}) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2),
-        child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-          Text(a),
-          Text('Rs. ${money(v)}',
-              style: TextStyle(
-                  fontWeight: bold ? FontWeight.bold : FontWeight.normal)),
-        ]),
-      );
+  Widget _row(String label, num value, {bool bold = false}) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 2),
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(label),
+        Text(
+          'Rs. ${money(value)}',
+          style: TextStyle(
+            fontWeight: bold ? FontWeight.bold : FontWeight.normal,
+          ),
+        ),
+      ],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
-    final sp = context.watch<StudentProvider>();
-    final pp = context.watch<PaymentProvider>();
-    final st = context.watch<SettingsProvider>();
-    final s = sp.students.firstWhere((x) => x.regNo == widget.student.regNo,
-        orElse: () => widget.student);
+    final students = context.watch<StudentProvider>();
+    final payments = context.watch<PaymentProvider>();
+    final settings = context.watch<SettingsProvider>();
+    final student = students.students.firstWhere(
+      (item) => item.regNo == widget.student.regNo,
+      orElse: () => widget.student,
+    );
 
-    final fee = st.feeBook.feeFor(s.className, _key);
-    final paid = pp.paidFor(s.regNo, _key);
-    final balance = fee - paid;
-    final list = pp.paymentsFor(s.regNo, _key);
+    final type = settings.typeOf(student.className);
+    final seasons = settings.seasonsFor(student.className);
+    final now = DateTime.now();
 
-    String label;
-    Color bg;
-    if (fee <= 0) {
-      label = 'FEE NOT SET';
-      bg = Colors.orange.shade50;
-    } else if (balance <= 0) {
-      label = 'PAID';
-      bg = Colors.green.shade50;
-    } else if (paid > 0) {
-      label = 'PARTIALLY PAID';
-      bg = Colors.amber.shade50;
+    var period = '';
+    var label = '';
+    var periodName = 'Month';
+    num fee = 0;
+    var noSeason = false;
+    VoidCallback? back;
+    VoidCallback? next;
+
+    if (type == ClassType.monthly) {
+      period = monthKey(_month);
+      label = monthLabel(period);
+      fee = settings.feeBook.feeFor(student.className, period);
+      back = () =>
+          setState(() => _month = DateTime(_month.year, _month.month - 1));
+      next = period == monthKey(now)
+          ? null
+          : () => setState(
+              () => _month = DateTime(_month.year, _month.month + 1),
+            );
+    } else if (type == ClassType.daily) {
+      periodName = 'Day';
+      period = dayKey(_day);
+      label = period;
+      fee = settings.feeBook.feeFor(student.className, monthKey(_day));
+      back = () =>
+          setState(() => _day = DateTime(_day.year, _day.month, _day.day - 1));
+      next = period == dayKey(now)
+          ? null
+          : () => setState(
+              () => _day = DateTime(_day.year, _day.month, _day.day + 1),
+            );
     } else {
-      label = 'NOT PAID';
-      bg = Colors.red.shade50;
+      periodName = 'Season';
+      if (seasons.isEmpty) {
+        noSeason = true;
+      } else {
+        final current = seasons.indexWhere(
+          (season) => season.containsMonth(monthKey(now)),
+        );
+        final index =
+            (_seasonIdx ?? (current >= 0 ? current : seasons.length - 1))
+                .clamp(0, seasons.length - 1)
+                .toInt();
+        final season = seasons[index];
+        period = season.id;
+        label = season.title;
+        fee = season.fee;
+        back = index > 0 ? () => setState(() => _seasonIdx = index - 1) : null;
+        next = index < seasons.length - 1
+            ? () => setState(() => _seasonIdx = index + 1)
+            : null;
+      }
     }
+
+    final paid = noSeason ? 0 : payments.paidFor(type, student.regNo, period);
+    final balance = fee - paid;
+    final paymentList = noSeason
+        ? <Payment>[]
+        : payments.paymentsFor(type, student.regNo, period);
+
+    String status;
+    Color background;
+    if (noSeason) {
+      status = 'NO SEASON';
+      background = Colors.orange.shade50;
+    } else if (fee <= 0) {
+      status = 'FEE NOT SET';
+      background = Colors.orange.shade50;
+    } else if (balance <= 0) {
+      status = 'PAID';
+      background = Colors.green.shade50;
+    } else if (paid > 0) {
+      status = 'PARTIALLY PAID';
+      background = Colors.amber.shade50;
+    } else {
+      status = 'NOT PAID';
+      background = Colors.red.shade50;
+    }
+
+    final dailyByPeriod = <String, num>{};
+    if (type == ClassType.daily) {
+      for (final payment in payments.ledger[ClassType.daily]!) {
+        if (payment.regNo == student.regNo &&
+            payment.month.startsWith(monthKey(_day))) {
+          dailyByPeriod[payment.month] =
+              (dailyByPeriod[payment.month] ?? 0) + payment.amount;
+        }
+      }
+    }
+    final daysPaid = dailyByPeriod.entries.where((entry) {
+      final paidOn = DateTime.tryParse(entry.key);
+      if (paidOn == null) return false;
+      final dailyFee = settings.feeBook.feeFor(
+        student.className,
+        monthKey(paidOn),
+      );
+      return dailyFee > 0 && entry.value >= dailyFee;
+    }).length;
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(s.regNo),
+        title: Text(student.regNo),
         actions: [
           IconButton(
             tooltip: 'QR code',
             icon: const Icon(Icons.qr_code),
-            onPressed: () => Navigator.push(context,
-                MaterialPageRoute(builder: (_) => StudentQrScreen(student: s))),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => StudentQrScreen(student: student),
+              ),
+            ),
           ),
         ],
       ),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        Text(s.name, style: Theme.of(context).textTheme.headlineSmall),
-        Text('${s.className} • ${s.phone}'),
-        const SizedBox(height: 12),
-        if (!s.isActive)
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Text(student.name, style: Theme.of(context).textTheme.headlineSmall),
+          Text(
+            '${student.className} (${classTypeLabel(type)}) • ${student.phone}',
+          ),
+          const SizedBox(height: 12),
+          if (!student.isActive)
+            Card(
+              color: Colors.orange.shade50,
+              child: ListTile(
+                title: const Text('Inactive student'),
+                trailing: FilledButton.tonal(
+                  onPressed: () => _setStatus(student, 'active'),
+                  child: const Text('Reactivate'),
+                ),
+              ),
+            ),
+          if (!noSeason)
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.chevron_left),
+                  onPressed: back,
+                ),
+                Flexible(
+                  child: Text(
+                    label,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.chevron_right),
+                  onPressed: next,
+                ),
+              ],
+            ),
           Card(
-            color: Colors.orange.shade50,
-            child: ListTile(
-              title: const Text('Inactive student'),
-              trailing: FilledButton.tonal(
-                  onPressed: () => _setStatus(s, 'active'),
-                  child: const Text('Reactivate')),
+            color: background,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    status,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 20,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  if (noSeason)
+                    Text(
+                      'Add a season for ${student.className} in Settings → Seasons.',
+                    )
+                  else if (fee <= 0)
+                    Text(
+                      type == ClassType.term
+                          ? 'This season has no fee.'
+                          : 'Set the fee for ${student.className} in Settings → Fees.',
+                    )
+                  else ...[
+                    _row(type == ClassType.daily ? 'Rate per day' : 'Fee', fee),
+                    _row('Paid', paid),
+                    _row('Balance', balance < 0 ? 0 : balance, bold: true),
+                  ],
+                ],
+              ),
             ),
           ),
-        Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-          IconButton(
-              icon: const Icon(Icons.chevron_left),
-              onPressed: () => _shift(-1)),
-          Text(monthLabel(_key),
-              style: Theme.of(context).textTheme.titleMedium),
-          IconButton(
-              icon: const Icon(Icons.chevron_right),
-              onPressed: _isCurrent ? null : () => _shift(1)),
-        ]),
-        Card(
-          color: bg,
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(label,
-                  style: const TextStyle(
-                      fontWeight: FontWeight.bold, fontSize: 20)),
-              const SizedBox(height: 8),
-              if (fee <= 0)
-                Text('Set the fee for ${s.className} in Settings → Fees.')
-              else ...[
-                _row('Fee', fee),
-                _row('Paid', paid),
-                _row('Balance', balance < 0 ? 0 : balance, bold: true),
-              ],
-            ]),
-          ),
-        ),
-        for (final p in list)
-          ListTile(
-            dense: true,
-            leading: const Icon(Icons.payments_outlined),
-            title: Text('Rs. ${money(p.amount)}'),
-            subtitle: Text('${p.paidDate} • ${p.collectedBy}'),
-          ),
-        const SizedBox(height: 12),
-        if (s.isActive && fee > 0 && balance > 0)
-          FilledButton.icon(
-            icon: _busy
-                ? const SizedBox(
-                    height: 18, width: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(Icons.payments),
-            label: Text(paid > 0 ? 'Add payment' : 'Record payment'),
-            onPressed: _busy ? null : () => _addPayment(s, fee, balance),
-          ),
-        if (list.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          OutlinedButton.icon(
-            icon: const Icon(Icons.receipt_long),
-            label: const Text('Send receipt on WhatsApp'),
-            onPressed: () => _sendReceipt(s, fee, paid, list.last),
-          ),
+          if (type == ClassType.daily)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'Days paid in ${monthLabel(monthKey(_day))}: $daysPaid',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+          for (final payment in paymentList)
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.payments_outlined),
+              title: Text('Rs. ${money(payment.amount)}'),
+              subtitle: Text('${payment.paidDate} • ${payment.collectedBy}'),
+            ),
+          const SizedBox(height: 12),
+          if (student.isActive && !noSeason && fee > 0 && balance > 0)
+            FilledButton.icon(
+              icon: _busy
+                  ? const SizedBox(
+                      height: 18,
+                      width: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.payments),
+              label: Text(
+                type == ClassType.daily
+                    ? 'Collect day fee'
+                    : paid > 0
+                    ? 'Add payment'
+                    : 'Record payment',
+              ),
+              onPressed: _busy
+                  ? null
+                  : () => _addPayment(student, type, period, fee, balance),
+            ),
+          if (paymentList.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.receipt_long),
+              label: const Text('Send receipt on WhatsApp'),
+              onPressed: () => _sendReceipt(
+                student,
+                periodName,
+                label,
+                fee,
+                paid,
+                paymentList.last,
+              ),
+            ),
+          ],
+          if (student.isActive)
+            TextButton(
+              onPressed: () => _setStatus(student, 'inactive'),
+              child: const Text('Mark student as inactive'),
+            ),
         ],
-        if (s.isActive)
-          TextButton(
-              onPressed: () => _setStatus(s, 'inactive'),
-              child: const Text('Mark student as inactive')),
-      ]),
+      ),
     );
   }
 }
