@@ -20,9 +20,9 @@ class _State extends State<StudentQrScreen> {
 
   Future<void> _shareQr(File png) async {
     try {
-      await WhatsAppService.shareQr(widget.student, png);
+      await WhatsAppService.sendQrToStudent(widget.student, png);
     } catch (_) {
-      _snack('Could not open the share sheet.');
+      _snack('Could not send QR code.');
     }
   }
 

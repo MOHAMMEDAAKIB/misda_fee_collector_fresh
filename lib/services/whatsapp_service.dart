@@ -1,5 +1,6 @@
 // lib/services/whatsapp_service.dart
 import 'dart:io';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../models/student.dart';
@@ -56,5 +57,16 @@ class WhatsAppService {
         text: message(s),
       ),
     );
+  }
+
+  /// shares QR image to dirrectly to student's WhatsApp chat.
+  static const _channel = MethodChannel('app/whatsapp');
+
+  static Future<void> sendQrToStudent(Student s, File png) async {
+    await _channel.invokeMethod('sendImage', {
+      'phone': s.phone, // international format, e.g. 94771234567
+      'path': png.path,
+      'text': message(s),
+    });
   }
 }
