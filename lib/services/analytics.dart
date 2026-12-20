@@ -30,13 +30,26 @@ class DueSummary {
   num expected = 0, outstanding = 0;
 }
 
+class DailyStats {
+  int attended = 0, paid = 0, pending = 0;
+  num collected = 0;
+}
+
 class Analytics {
-  Analytics(this.students, this.ledger, this.settings) {
+  Analytics(
+    this.students,
+    this.ledger,
+    this.settings, [
+    this.attendance = const <AttendanceRecord>[],
+  ]) {
     for (final entry in ledger.entries) {
       for (final payment in entry.value) {
         final key = '${entry.key.name}|${payment.regNo}|${payment.month}';
         _received[key] = (_received[key] ?? 0) + payment.amount;
       }
+    }
+    for (final record in attendance) {
+      _latestAttendance['${record.regNo}|${record.day}'] = record;
     }
     for (final student in students) {
       _byReg[student.regNo] = student;
@@ -46,8 +59,10 @@ class Analytics {
   final List<Student> students;
   final Map<ClassType, List<Payment>> ledger;
   final SettingsProvider settings;
+  final List<AttendanceRecord> attendance;
   final Map<String, num> _received = {};
   final Map<String, Student> _byReg = {};
+  final Map<String, AttendanceRecord> _latestAttendance = {};
 
   static String todayKey() => DateTime.now().toIso8601String().substring(0, 10);
 
@@ -90,6 +105,9 @@ class Analytics {
 
   num _got(ClassType type, String regNo, String period) =>
       _received['${type.name}|$regNo|$period'] ?? 0;
+
+  num receivedFor(ClassType type, String regNo, String period) =>
+      _got(type, regNo, period);
 
   bool _registeredBy(Student student, String month) {
     final registered = RegExp(
@@ -208,6 +226,40 @@ class Analytics {
       }
     }
     return byDay;
+  }
+
+  Map<String, List<AttendanceRecord>> dailyAttendanceByDay(
+    String className,
+    String month,
+  ) {
+    final byDay = <String, List<AttendanceRecord>>{};
+    for (final record in _latestAttendance.values) {
+      if (!record.isPresent || !record.day.startsWith(month)) continue;
+      if (classOfReg(record.regNo) != className) continue;
+      byDay.putIfAbsent(record.day, () => []).add(record);
+    }
+    return byDay;
+  }
+
+  DailyStats dailyStats(ClassInfo classInfo, String month) {
+    final stats = DailyStats();
+    stats.collected = collected(classInfo, month);
+    for (final record in _latestAttendance.values) {
+      if (!record.isPresent ||
+          !record.day.startsWith(month) ||
+          classOfReg(record.regNo) != classInfo.name) {
+        continue;
+      }
+      stats.attended++;
+      final fee = settings.feeBook.feeFor(classInfo.name, month);
+      final paid = _got(ClassType.daily, record.regNo, record.day);
+      if (fee > 0 && paid >= fee) {
+        stats.paid++;
+      } else if (fee > 0) {
+        stats.pending++;
+      }
+    }
+    return stats;
   }
 
   List<MapEntry<String, num>> series(ClassInfo classInfo, int count) {

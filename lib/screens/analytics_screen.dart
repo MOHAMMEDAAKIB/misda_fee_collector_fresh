@@ -36,7 +36,12 @@ class _State extends State<AnalyticsScreen> {
     final payments = context.watch<PaymentProvider>();
     final settings = context.watch<SettingsProvider>();
     final loading = students.loading || payments.loading || settings.loading;
-    final analytics = Analytics(students.students, payments.ledger, settings);
+    final analytics = Analytics(
+      students.students,
+      payments.ledger,
+      settings,
+      payments.attendance,
+    );
     final now = DateTime.now();
     final summary = analytics.summarize(analytics.currentDues(now));
     final warnings = analytics.setupWarnings(now);

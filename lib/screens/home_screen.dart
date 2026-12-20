@@ -52,7 +52,7 @@ class _State extends State<HomeScreen> {
         sp.students.isEmpty &&
         pp.ledger.values.every((payments) => payments.isEmpty);
 
-    final a = Analytics(sp.students, pp.ledger, st);
+    final a = Analytics(sp.students, pp.ledger, st, pp.attendance);
     final now = DateTime.now();
     final m = monthKey(now);
     final sum = a.summarize(a.currentDues(now));

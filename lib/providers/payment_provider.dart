@@ -26,6 +26,7 @@ class PaymentProvider extends ChangeNotifier {
   final Map<ClassType, List<Payment>> ledger = {
     for (final type in ClassType.values) type: <Payment>[],
   };
+  List<AttendanceRecord> attendance = [];
   bool loading = false;
   String? error;
 
@@ -39,10 +40,15 @@ class PaymentProvider extends ChangeNotifier {
     try {
       final data = await _sheets.readMany([
         for (final type in ClassType.values) '${_tabs[type]}!A2:F',
+        'DailyAttendance!A2:F',
       ]);
       for (var i = 0; i < ClassType.values.length; i++) {
         ledger[ClassType.values[i]] = _parse(data[i]);
       }
+      attendance = data[3]
+          .where((row) => row.isNotEmpty)
+          .map(AttendanceRecord.fromRow)
+          .toList();
     } catch (e) {
       error = 'Could not load payments: $e';
     } finally {
@@ -61,6 +67,39 @@ class PaymentProvider extends ChangeNotifier {
       ledger[type]!
           .where((payment) => payment.regNo == regNo && payment.month == period)
           .toList();
+
+  AttendanceRecord? attendanceFor(String regNo, String day) {
+    AttendanceRecord? latest;
+    for (final record in attendance) {
+      if (record.regNo == regNo && record.day == day) {
+        latest = record;
+      }
+    }
+    return latest;
+  }
+
+  bool isAttended(String regNo, String day) =>
+      attendanceFor(regNo, day)?.isPresent ?? false;
+
+  Future<AttendanceRecord> setAttendance(
+    Student student,
+    String day,
+    bool present,
+  ) async {
+    final now = DateTime.now();
+    final record = AttendanceRecord(
+      id: 'A${now.millisecondsSinceEpoch}',
+      regNo: student.regNo,
+      day: day,
+      status: present ? 'present' : 'absent',
+      markedDate: now.toIso8601String().substring(0, 10),
+      markedBy: _auth.user?.email ?? '',
+    );
+    await _sheets.append('DailyAttendance!A:F', record.toRow(), raw: true);
+    attendance = [...attendance, record];
+    notifyListeners();
+    return record;
+  }
 
   Future<Payment> addPayment(
     ClassType type,

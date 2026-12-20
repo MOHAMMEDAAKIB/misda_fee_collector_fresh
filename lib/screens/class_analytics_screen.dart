@@ -194,11 +194,17 @@ class _State extends State<ClassAnalyticsScreen> {
   List<Widget> _dailySection(Analytics analytics, ClassInfo classInfo) {
     final month = monthKey(_month);
     final byDay = analytics.dailyByDay(classInfo.name, month);
-    final days = byDay.keys.toList()..sort((a, b) => b.compareTo(a));
-    final paymentCount = byDay.values.fold<int>(
-      0,
-      (total, entries) => total + entries.length,
+    final attendanceByDay = analytics.dailyAttendanceByDay(
+      classInfo.name,
+      month,
     );
+    final days = byDay.keys.toList()..sort((a, b) => b.compareTo(a));
+    final attendanceDays = attendanceByDay.keys.toList();
+    for (final day in attendanceDays) {
+      if (!days.contains(day)) days.add(day);
+    }
+    days.sort((a, b) => b.compareTo(a));
+    final stats = analytics.dailyStats(classInfo, month);
     final today = dayKey(DateTime.now());
     final todayList =
         analytics.dailyByDay(classInfo.name, monthKey(DateTime.now()))[today] ??
@@ -220,12 +226,10 @@ class _State extends State<ClassAnalyticsScreen> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
-              _stat(
-                'Collected',
-                'Rs. ${money(analytics.collected(classInfo, month))}',
-              ),
-              _stat('Days', '${days.length}'),
-              _stat('Payments', '$paymentCount'),
+              _stat('Collected', 'Rs. ${money(stats.collected)}'),
+              _stat('Attended', '${stats.attended}'),
+              _stat('Paid', '${stats.paid}'),
+              _stat('Pending', '${stats.pending}'),
             ],
           ),
         ),
@@ -245,14 +249,46 @@ class _State extends State<ClassAnalyticsScreen> {
       if (days.isEmpty)
         const ListTile(title: Text('No collections this month')),
       for (final day in days)
-        ListTile(
-          dense: true,
-          title: Text(day),
-          subtitle: Text('${byDay[day]!.length} payments'),
-          trailing: Text(
-            'Rs. ${money(byDay[day]!.fold<num>(0, (total, p) => total + p.amount))}',
-            style: const TextStyle(fontWeight: FontWeight.bold),
-          ),
+        Builder(
+          builder: (_) {
+            final paymentList = byDay[day] ?? const <Payment>[];
+            final attendanceList =
+                attendanceByDay[day] ?? const <AttendanceRecord>[];
+            var paid = 0;
+            var pending = 0;
+            for (final record in attendanceList) {
+              final fee = analytics.settings.feeBook.feeFor(
+                classInfo.name,
+                month,
+              );
+              final received = analytics.receivedFor(
+                ClassType.daily,
+                record.regNo,
+                day,
+              );
+              if (fee > 0 && received >= fee) {
+                paid++;
+              } else if (fee > 0) {
+                pending++;
+              }
+            }
+            final collected = paymentList.fold<num>(
+              0,
+              (total, payment) => total + payment.amount,
+            );
+            return ListTile(
+              dense: true,
+              title: Text(day),
+              subtitle: Text(
+                '${attendanceList.length} attended • $paid paid • '
+                '$pending pending',
+              ),
+              trailing: Text(
+                'Rs. ${money(collected)}',
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+            );
+          },
         ),
     ];
   }
@@ -272,7 +308,12 @@ class _State extends State<ClassAnalyticsScreen> {
       );
     }
 
-    final analytics = Analytics(students.students, payments.ledger, settings);
+    final analytics = Analytics(
+      students.students,
+      payments.ledger,
+      settings,
+      payments.attendance,
+    );
     final now = DateTime.now();
     final monthKeyValue = monthKey(_month);
     final isCurrent = monthKeyValue == monthKey(now);

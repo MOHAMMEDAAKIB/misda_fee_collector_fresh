@@ -27,6 +27,35 @@ class Payment {
   List<Object?> toRow() => [id, regNo, month, amount, paidDate, collectedBy];
 }
 
+class AttendanceRecord {
+  AttendanceRecord({
+    required this.id,
+    required this.regNo,
+    required this.day,
+    required this.status,
+    required this.markedDate,
+    required this.markedBy,
+  });
+
+  final String id, regNo, day, status, markedDate, markedBy;
+  bool get isPresent => status.trim().toLowerCase() == 'present';
+
+  factory AttendanceRecord.fromRow(List<Object?> row) {
+    String cell(int index) =>
+        index < row.length ? row[index].toString().trim() : '';
+    return AttendanceRecord(
+      id: cell(0),
+      regNo: cell(1),
+      day: cell(2),
+      status: cell(3),
+      markedDate: cell(4),
+      markedBy: cell(5),
+    );
+  }
+
+  List<Object?> toRow() => [id, regNo, day, status, markedDate, markedBy];
+}
+
 String monthKey(DateTime d) =>
     '${d.year}-${d.month.toString().padLeft(2, '0')}';
 

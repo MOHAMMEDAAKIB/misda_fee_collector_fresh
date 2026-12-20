@@ -101,6 +101,9 @@ class _State extends State<StudentDetailScreen> {
     final payments = context.read<PaymentProvider>();
     setState(() => _busy = true);
     try {
+      if (type == ClassType.daily) {
+        await payments.setAttendance(student, period, true);
+      }
       await payments.addPayment(type, student, period, amount, fee);
       if (mounted) _snack('Payment saved');
     } on AlreadyPaidException {
@@ -145,6 +148,21 @@ class _State extends State<StudentDetailScreen> {
   Future<void> _setStatus(Student student, String status) async {
     try {
       await context.read<StudentProvider>().setStatus([student.regNo], status);
+    } catch (error) {
+      if (mounted) _snack(_clean(error));
+    }
+  }
+
+  Future<void> _setAttendance(Student student, String day, bool present) async {
+    try {
+      await context.read<PaymentProvider>().setAttendance(
+        student,
+        day,
+        present,
+      );
+      if (mounted) {
+        _snack(present ? 'Attendance marked' : 'Attendance removed');
+      }
     } catch (error) {
       if (mounted) _snack(_clean(error));
     }
@@ -239,6 +257,8 @@ class _State extends State<StudentDetailScreen> {
     final paymentList = noSeason
         ? <Payment>[]
         : payments.paymentsFor(type, student.regNo, period);
+    final dailyAttended =
+        type == ClassType.daily && payments.isAttended(student.regNo, period);
 
     String status;
     Color background;
@@ -248,6 +268,21 @@ class _State extends State<StudentDetailScreen> {
     } else if (fee <= 0) {
       status = 'FEE NOT SET';
       background = Colors.orange.shade50;
+    } else if (type == ClassType.daily && balance <= 0) {
+      status = 'PAID';
+      background = Colors.green.shade50;
+    } else if (type == ClassType.daily && dailyAttended && paid > 0) {
+      status = 'ATTENDED • PARTIALLY PAID';
+      background = Colors.amber.shade50;
+    } else if (type == ClassType.daily && dailyAttended) {
+      status = 'ATTENDED • PAYMENT PENDING';
+      background = Colors.amber.shade50;
+    } else if (type == ClassType.daily && paid > 0) {
+      status = 'NOT ATTENDED • PARTIALLY PAID';
+      background = Colors.amber.shade50;
+    } else if (type == ClassType.daily) {
+      status = 'NOT ATTENDED';
+      background = Colors.grey.shade200;
     } else if (balance <= 0) {
       status = 'PAID';
       background = Colors.green.shade50;
@@ -385,6 +420,25 @@ class _State extends State<StudentDetailScreen> {
               subtitle: Text('${payment.paidDate} • ${payment.collectedBy}'),
             ),
           const SizedBox(height: 12),
+          if (type == ClassType.daily && student.isActive && fee > 0)
+            if (dailyAttended)
+              OutlinedButton.icon(
+                icon: const Icon(Icons.person_remove_alt_1),
+                label: const Text('Undo attendance'),
+                onPressed: _busy
+                    ? null
+                    : () => _setAttendance(student, period, false),
+              )
+            else
+              OutlinedButton.icon(
+                icon: const Icon(Icons.person_add_alt_1),
+                label: const Text('Mark attended'),
+                onPressed: _busy
+                    ? null
+                    : () => _setAttendance(student, period, true),
+              ),
+          if (type == ClassType.daily && student.isActive && fee > 0)
+            const SizedBox(height: 8),
           if (student.isActive && !noSeason && fee > 0 && balance > 0)
             FilledButton.icon(
               icon: _busy

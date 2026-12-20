@@ -79,5 +79,34 @@ void main() {
         '2026',
       );
     });
+
+    test('attendance latest status wins and serializes to the sheet', () {
+      final records = [
+        AttendanceRecord(
+          id: 'A1',
+          regNo: 'REG26TH0001',
+          day: '2026-12-20',
+          status: 'present',
+          markedDate: '2026-12-20',
+          markedBy: 'admin@example.com',
+        ),
+        AttendanceRecord(
+          id: 'A2',
+          regNo: 'REG26TH0001',
+          day: '2026-12-20',
+          status: 'absent',
+          markedDate: '2026-12-20',
+          markedBy: 'admin@example.com',
+        ),
+      ];
+      AttendanceRecord? latest;
+      for (final record in records) {
+        latest = record;
+      }
+
+      expect(latest!.isPresent, isFalse);
+      expect(latest.toRow()[2], '2026-12-20');
+      expect(AttendanceRecord.fromRow(records.first.toRow()).isPresent, isTrue);
+    });
   });
 }
